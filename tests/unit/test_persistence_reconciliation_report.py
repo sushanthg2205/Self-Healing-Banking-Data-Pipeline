@@ -305,3 +305,46 @@ def test_unclean_input_without_details_is_not_reported_as_clean(
 
     assert report["status"] == "ISSUES_FOUND"
     assert report["repositories"]["workflow"]["status"] == "ISSUES_FOUND"
+
+
+def test_build_report_identifies_local_json_backend(
+    builder,
+    clean_workflow_report,
+    clean_repair_report,
+):
+    workflow = deepcopy(clean_workflow_report)
+    repair = deepcopy(clean_repair_report)
+
+    workflow["backend"] = "local_json"
+    repair["backend"] = "local_json"
+
+    workflow["scanned_s3_object_count"] = 0
+    workflow["recognized_s3_document_count"] = 0
+    repair["scanned_s3_object_count"] = 0
+    repair["recognized_s3_document_count"] = 0
+
+    report = builder.build_report(workflow, repair)
+
+    assert report["backend"] == "local_json"
+    assert report["status"] == "CLEAN"
+    assert report["repositories"]["workflow"]["backend"] == "local_json"
+    assert report["repositories"]["repair"]["backend"] == "local_json"
+    assert "No AWS S3 or DynamoDB resources were accessed" in report["consistency_note"]
+
+
+def test_build_report_rejects_mixed_backends(
+    builder,
+    clean_workflow_report,
+    clean_repair_report,
+):
+    workflow = deepcopy(clean_workflow_report)
+    repair = deepcopy(clean_repair_report)
+
+    workflow["backend"] = "local_json"
+    repair["backend"] = "aws_s3_dynamodb"
+
+    with pytest.raises(
+        PersistenceReconciliationReportError,
+        match="same persistence backend",
+    ):
+        builder.build_report(workflow, repair)

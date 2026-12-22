@@ -27,6 +27,7 @@ class PersistenceReconciliationReportBuilder:
     )
 
     REPOSITORY_TYPES = ("workflow", "repair")
+    SUPPORTED_BACKENDS = {"local_json", "aws_s3_dynamodb"}
 
     @classmethod
     def _validate_report(
@@ -50,8 +51,18 @@ class PersistenceReconciliationReportBuilder:
                 f"The {expected_type} reconciliation report must be read-only."
             )
 
+        # Preserve compatibility with reports created before backend
+        # identification was introduced.
+        backend = report.get("backend", "aws_s3_dynamodb")
+
+        if backend not in cls.SUPPORTED_BACKENDS:
+            raise PersistenceReconciliationReportError(
+                f"The {expected_type} report has an unsupported backend."
+            )
+
         normalized = {
             "repository_type": expected_type,
+            "backend": backend,
             "read_only": True,
         }
 
@@ -103,12 +114,6 @@ class PersistenceReconciliationReportBuilder:
             )
 
         normalized["errors"] = list(errors)
-
-        normalized["scanned_metadata_count"] = report["scanned_metadata_count"]
-        normalized["valid_metadata_count"] = report["valid_metadata_count"]
-        normalized["scanned_s3_object_count"] = report["scanned_s3_object_count"]
-        normalized["recognized_s3_document_count"] = report["recognized_s3_document_count"]
-
         normalized["consistency_note"] = str(report.get("consistency_note", ""))
 
         issue_count = (
@@ -141,6 +146,15 @@ class PersistenceReconciliationReportBuilder:
             "workflow": self._validate_report(workflow_report, "workflow"),
             "repair": self._validate_report(repair_report, "repair"),
         }
+
+        backends = {item["backend"] for item in repositories.values()}
+
+        if len(backends) != 1:
+            raise PersistenceReconciliationReportError(
+                "Workflow and repair reports must use the same persistence backend."
+            )
+
+        backend = backends.pop()
 
         total_orphans = sum(len(item["orphan_document_ids"]) for item in repositories.values())
         total_missing = sum(len(item["missing_document_ids"]) for item in repositories.values())
@@ -181,10 +195,25 @@ class PersistenceReconciliationReportBuilder:
             "issue_count": total_issues,
         }
 
+        if backend == "local_json":
+            consistency_note = (
+                "Read-only validation of local JSON workflow and repair "
+                "repositories. No AWS S3 or DynamoDB resources were accessed. "
+                "The files are inspected as best-effort snapshots; concurrent "
+                "writes may affect the results."
+            )
+        else:
+            consistency_note = (
+                "Best-effort reconciliation. DynamoDB scan pages and S3 listings "
+                "are not one cross-service transactional snapshot. Concurrent "
+                "writes can affect the report."
+            )
+
         return {
             "report_id": f"PRR-{uuid.uuid4().hex[:12].upper()}",
             "generated_at": datetime.now(UTC).isoformat(),
             "report_type": "PERSISTENCE_RECONCILIATION",
+            "backend": backend,
             "status": overall_status,
             "read_only": True,
             "summary": summary,
@@ -193,9 +222,5 @@ class PersistenceReconciliationReportBuilder:
                 "workflow": workflow_report,
                 "repair": repair_report,
             },
-            "consistency_note": (
-                "Best-effort reconciliation. DynamoDB scan pages and S3 listings "
-                "are not one cross-service transactional snapshot. Concurrent "
-                "writes can affect the report."
-            ),
+            "consistency_note": consistency_note,
         }

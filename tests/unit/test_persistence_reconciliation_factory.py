@@ -168,15 +168,20 @@ def test_invalid_repository_type_is_rejected(repository_type):
         ("repair", RepairRepository()),
     ],
 )
-def test_local_repository_is_rejected(repository_type, local_repository):
-    with pytest.raises(
-        PersistenceReconciliationError,
-        match="local repositories are not supported",
-    ):
-        create_persistence_reconciler(
-            repository_type=repository_type,
-            repository=local_repository,
-        )
+def test_local_repository_creates_local_reconciler(
+    repository_type,
+    local_repository,
+):
+    from src.storage.local_json_reconciliation import LocalJsonReconciler
+
+    result = create_persistence_reconciler(
+        repository_type=repository_type,
+        repository=local_repository,
+    )
+
+    assert isinstance(result, LocalJsonReconciler)
+    assert result.repository is local_repository
+    assert result.repository_type == repository_type
 
 
 def test_wrong_aws_repository_type_is_rejected(aws_dependencies):
