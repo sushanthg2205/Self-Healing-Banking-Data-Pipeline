@@ -1,0 +1,176 @@
+
+{
+  "Comment": "Banking recovery workflow with authenticated human approval and controlled repair execution",
+  "StartAt": "ValidateRecoveryRequest",
+  "States": {
+    "ValidateRecoveryRequest": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.workflow_id",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.repair_id",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.execution_request_id",
+              "IsPresent": true
+            }
+          ],
+          "Next": "AwaitHumanApproval"
+        }
+      ],
+      "Default": "InvalidRequest"
+    },
+    "AwaitHumanApproval": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 3300,
+"Parameters": {
+        "FunctionName": "${TASK_TOKEN_REGISTRATION_LAMBDA_ARN}",
+        "Payload": {
+          "workflow_id.$": "$.workflow_id",
+          "repair_id.$": "$.repair_id",
+          "task_token.$": "$$.Task.Token",
+          "ttl_seconds": 3200
+        }
+      },
+      "ResultPath": "$.approval_result",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "HumanApprovalRejected"
+          ],
+          "ResultPath": "$.approval_failure",
+          "Next": "ApprovalRejected"
+        },
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": "$.approval_failure",
+          "Next": "ApprovalTimedOut"
+        },
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "WorkflowFailed"
+        }
+      ],
+      "Next": "CheckApprovalResult"
+    },
+    "CheckApprovalResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.approval_result.status",
+              "StringEquals": "APPROVED"
+            },
+            {
+              "Variable": "$.approval_result.approved_by",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.approval_result.repair_id",
+              "StringEqualsPath": "$.repair_id"
+            },
+            {
+              "Variable": "$.approval_result.workflow_id",
+              "StringEqualsPath": "$.workflow_id"
+            }
+          ],
+          "Next": "ExecuteApprovedRepairs"
+        }
+      ],
+      "Default": "InvalidApprovalResult"
+    },
+    "ExecuteApprovedRepairs": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RECOVERY_LAMBDA_ARN}",
+        "Payload": {
+          "action": "execute_approved_repairs",
+          "request_id.$": "$.execution_request_id",
+          "workflow_id.$": "$.workflow_id",
+          "actor.$": "$.approval_result.approved_by"
+        }
+      },
+      "ResultSelector": {
+        "statusCode.$": "$.Payload.statusCode",
+        "body.$": "$.Payload.body"
+      },
+      "ResultPath": "$.execution_result",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "WorkflowFailed"
+        }
+      ],
+      "Next": "CheckExecutionResponse"
+    },
+    "CheckExecutionResponse": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.execution_result.statusCode",
+          "NumericEquals": 200,
+          "Next": "WorkflowCompleted"
+        }
+      ],
+      "Default": "WorkflowFailed"
+    },
+    "ApprovalRejected": {
+      "Type": "Fail",
+      "Error": "HumanApprovalRejected",
+      "Cause": "The authenticated reviewer rejected the repair. No repair execution was started."
+    },
+    "ApprovalTimedOut": {
+      "Type": "Fail",
+      "Error": "HumanApprovalTimedOut",
+      "Cause": "The human approval request expired. No repair execution was started."
+    },
+    "InvalidApprovalResult": {
+      "Type": "Fail",
+      "Error": "InvalidApprovalResult",
+      "Cause": "The callback did not contain a valid approval for this workflow and repair."
+    },
+    "InvalidRequest": {
+      "Type": "Fail",
+      "Error": "InvalidRecoveryRequest",
+      "Cause": "workflow_id, repair_id, and execution_request_id are required."
+    },
+    "WorkflowCompleted": {
+      "Type": "Succeed"
+    },
+    "WorkflowFailed": {
+      "Type": "Fail",
+      "Error": "BankingRecoveryFailed",
+      "Cause": "The banking recovery operation failed."
+    }
+  }
+}

@@ -1,0 +1,213 @@
+﻿AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Scheduled persistence reconciliation health check for the
+  Self-Healing Banking Data Pipeline.
+
+Parameters:
+  LambdaImageUri:
+    Type: String
+    Description: Full Amazon ECR image URI, including tag or digest.
+
+  FunctionName:
+    Type: String
+    Default: banking-persistence-health-check
+
+  S3BucketName:
+    Type: String
+    Description: Existing S3 bucket containing recovery documents.
+
+  S3RecoveryDocumentPrefix:
+    Type: String
+    Default: banking-recovery
+    Description: Existing recovery document prefix in S3.
+
+  DynamoDBWorkflowTableName:
+    Type: String
+    Description: Existing workflow metadata DynamoDB table.
+
+  DynamoDBRepairTableName:
+    Type: String
+    Description: Existing repair metadata DynamoDB table.
+
+  ScheduleExpression:
+    Type: String
+    Default: rate(1 day)
+    Description: EventBridge schedule expression.
+
+  LambdaMemorySize:
+    Type: Number
+    Default: 1024
+    MinValue: 128
+    MaxValue: 10240
+
+  LambdaTimeout:
+    Type: Number
+    Default: 300
+    MinValue: 1
+    MaxValue: 900
+
+Resources:
+
+  PersistenceHealthCheckLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${FunctionName}"
+      RetentionInDays: 30
+
+  PersistenceHealthCheckDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${FunctionName}-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  PersistenceHealthCheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${FunctionName}-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+
+      Policies:
+        - PolicyName: persistence-health-check-minimum-access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+
+              - Sid: ScanWorkflowAndRepairTables
+                Effect: Allow
+                Action:
+                  - dynamodb:Scan
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DynamoDBWorkflowTableName}"
+                  - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DynamoDBRepairTableName}"
+
+              - Sid: ListRecoveryDocumentPrefix
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${S3BucketName}"
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - !Sub "${S3RecoveryDocumentPrefix}/"
+                      - !Sub "${S3RecoveryDocumentPrefix}/*"
+
+              - Sid: WriteHealthCheckReports
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${S3BucketName}/${S3RecoveryDocumentPrefix}/persistence-health-checks/*"
+
+              - Sid: WriteCloudWatchLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${FunctionName}:log-stream:*"
+
+  PersistenceHealthCheckFunction:
+    Type: AWS::Lambda::Function
+    DependsOn:
+      - PersistenceHealthCheckLogGroup
+    Properties:
+      FunctionName: !Ref FunctionName
+      Description: Scheduled read-only DynamoDB and S3 persistence reconciliation.
+      PackageType: Image
+      Code:
+        ImageUri: !Ref LambdaImageUri
+      Role: !GetAtt PersistenceHealthCheckRole.Arn
+      MemorySize: !Ref LambdaMemorySize
+      Timeout: !Ref LambdaTimeout
+      Environment:
+        Variables:
+          APP_ENV: aws
+          S3_BUCKET_NAME: !Ref S3BucketName
+          DYNAMODB_WORKFLOW_TABLE: !Ref DynamoDBWorkflowTableName
+          DYNAMODB_REPAIR_TABLE: !Ref DynamoDBRepairTableName
+          S3_RECOVERY_DOCUMENT_PREFIX: !Ref S3RecoveryDocumentPrefix
+          LOG_LEVEL: INFO
+      Tags:
+        - Key: Project
+          Value: Self-Healing-Banking-Data-Pipeline
+        - Key: Component
+          Value: PersistenceHealthCheck
+
+  PersistenceHealthCheckSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${FunctionName}-daily-schedule"
+      Description: Runs persistence reconciliation on a schedule.
+      ScheduleExpression: !Ref ScheduleExpression
+      State: ENABLED
+      Targets:
+        - Id: PersistenceHealthCheckLambdaTarget
+          Arn: !GetAtt PersistenceHealthCheckFunction.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt PersistenceHealthCheckDeadLetterQueue.Arn
+          RetryPolicy:
+            MaximumEventAgeInSeconds: 3600
+            MaximumRetryAttempts: 3
+
+  PersistenceHealthCheckLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PersistenceHealthCheckFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt PersistenceHealthCheckSchedule.Arn
+
+  PersistenceHealthCheckDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref PersistenceHealthCheckDeadLetterQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowEventBridgeToSendFailedInvocations
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action:
+              - sqs:SendMessage
+            Resource: !GetAtt PersistenceHealthCheckDeadLetterQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt PersistenceHealthCheckSchedule.Arn
+
+Outputs:
+
+  LambdaFunctionName:
+    Description: Scheduled persistence health-check Lambda function.
+    Value: !Ref PersistenceHealthCheckFunction
+
+  LambdaFunctionArn:
+    Description: Lambda function ARN.
+    Value: !GetAtt PersistenceHealthCheckFunction.Arn
+
+  ScheduleRuleArn:
+    Description: EventBridge schedule rule ARN.
+    Value: !GetAtt PersistenceHealthCheckSchedule.Arn
+
+  DeadLetterQueueArn:
+    Description: Queue for failed scheduled invocations.
+    Value: !GetAtt PersistenceHealthCheckDeadLetterQueue.Arn
+
+  LogGroupName:
+    Description: CloudWatch log group.
+    Value: !Ref PersistenceHealthCheckLogGroup
+
+  LambdaExecutionRoleArn:
+    Description: Lambda execution role ARN.
+    Value: !GetAtt PersistenceHealthCheckRole.Arn

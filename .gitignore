@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# IDE and editor settings
+.vscode/
+.idea/
+
+# Generated banking lakehouse data
+data/raw/*
+data/bronze/*
+data/silver/*
+data/gold/*
+data/quarantine/*
+data/recovery/*
+
+# Preserve empty data directories
+!data/raw/.gitkeep
+!data/bronze/.gitkeep
+!data/silver/.gitkeep
+!data/gold/.gitkeep
+!data/quarantine/.gitkeep
+!data/recovery/.gitkeep
+
+# Generated local catalog metadata
+data/catalog/catalog.json
+data/catalog/reports/
+
+# Logs
+*.log
+logs/
+
+# AWS local configuration
+.aws/
+
+# Operating system files
+.DS_Store
+Thumbs.db
