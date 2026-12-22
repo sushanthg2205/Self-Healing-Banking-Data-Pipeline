@@ -383,6 +383,42 @@ Repair proposals are not automatically applied without the required approval and
 \- Scheduled health-check Lambda implementation.
 
 
+### 5.8 End-to-End Local Recovery Demonstration
+
+The project includes an isolated local demonstration of its human-in-the-loop recovery lifecycle.
+
+The demonstration integrates the existing workflow orchestration, repair validation, approval service, repair engine, verification service, and audit logging components.
+
+**Demonstrated lifecycle:**
+
+1. Prepare a synthetic incident and repair proposal.
+2. Validate the proposed Python patch using syntax and Ruff checks.
+3. Require explicit human approval before execution.
+4. Apply the approved patch inside an isolated demonstration workspace.
+5. Create a backup and record SHA-256 hashes.
+6. Run automated tests against the repaired code.
+7. Record workflow status, repair status, actors, and audit events.
+8. Automatically attempt rollback if verification fails.
+
+**Verified local demonstration:**
+
+| Check | Result |
+|---|---|
+| Workflow status | COMPLETED |
+| Repair status | APPLIED |
+| Patch validation | PASSED |
+| Automated tests | 3 passed |
+| Failed tests | 0 |
+| Backup creation | Verified |
+| Audit events | Approval and application recorded |
+| Original project source | Unmodified |
+
+The demonstration uses a synthetic fee calculation and an isolated workspace. It does not modify the actual banking pipeline source files or automatically approve existing repair proposals.
+
+Runtime artifacts are stored under `data/demo/` and excluded from Git.
+
+
+
 
 ---
 
@@ -775,6 +811,33 @@ The current persistence reconciliation health check requires AWS DynamoDB and S3
 
 
 ## 10. Testing and Code Quality
+
+
+### Local end-to-end recovery demonstration
+
+Run the isolated recovery demonstration from the project root:
+
+```powershell
+# Prepare a new isolated demonstration
+python -m scripts.run_local_recovery_demo prepare
+
+# Inspect workflow and repair status
+python -m scripts.run_local_recovery_demo status
+
+# Explicitly approve the validated proposal
+python -m scripts.run_local_recovery_demo approve `
+    --actor "local-demo-reviewer" `
+    --reason "Reviewed the isolated synthetic repair."
+
+# Execute the approved repair and verify it
+python -m scripts.run_local_recovery_demo execute `
+    --actor "local-demo-operator"
+```
+
+Approval and execution are separate operations. Execution requires an explicitly approved repair.
+
+The demonstration creates a unique workspace under `data/demo/runs/`, including source files, tests, backups, manifests, and audit records.
+
 
 
 
