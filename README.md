@@ -1132,23 +1132,19 @@ The objective is to demonstrate practical AI Data Engineering skills across:
 Add an appropriate open-source license before publicly distributing this project. Do not imply that the project is licensed until a
 
 
-## Dashboard Screenshots
+## Banking Operations Dashboard
 
-### 1. Banking Operations Overview
-![Banking Overview](screenshots/01-banking-overview.png)
+### Banking Operations Overview
+![Banking Overview](screenshots/banking-overview.png)
 
-### 2. Incident Analytics
-![Incident Charts](screenshots/02-incident-charts.png)
+### Incident Analytics
+![Incident Analytics](screenshots/02-incident-analytics.png)
 
-### 3. Incident Investigation
-![Incident Investigation](screenshots/03-incident-investigation.png)
+### Repair Management
+![Repair Management](screenshots/03-repair-management.png)
 
-### 4. Repair Management
-![Repair Management](screenshots/04-repair-management.png)
+### Workflow History
+![Workflow History](screenshots/workflow-history.png)
 
-### 5. Workflow History
-![Workflow History](screenshots/05-workflow-history.png)
-
-### 6. System Health
-![System Health](screenshots/06-system-health.png)
-
+### System Health
+![System Health](screenshots/system-health.png)
